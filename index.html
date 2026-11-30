@@ -379,6 +379,54 @@ textarea.big { min-height: 220px; font: 12.5px/1.5 var(--f-mono); }
 
 /* ---------- phone (iPhone and other narrow screens) ---------- */
 .show-sm { display: none !important; }
+/* Schedule: one day of one league, Betstamp-style rows (time on the left, the two teams stacked) */
+.sc-toggle { cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: 6px; }
+.sc-caret { font-size: 13px; color: var(--muted); transition: transform .15s; }
+#schedPanel.shut .sc-caret { transform: rotate(-90deg); }
+#schedPanel.shut #sched, #schedPanel.shut .sc-tabs, #schedPanel.shut .sc-nav { display: none; }
+#schedPanel.shut .panel-head { border-bottom: 0; }
+.sc-tabs { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.sc-tabs button { border: 0; background: var(--panel2); padding: 6px 12px; font-size: 13px; font-weight: 600; border-right: 1px solid var(--line2); }
+.sc-tabs button:last-child { border-right: 0; }
+.sc-tabs button.on { background: var(--accent); color: var(--accent-ink); }
+.sc-nav { display: inline-flex; align-items: center; gap: 4px; }
+.sc-arrow { font-size: 18px; line-height: 1; padding: 3px 10px; }
+.sc-day { position: relative; font: 700 14px var(--f-num); min-width: 108px; text-align: center; cursor: pointer; padding: 5px 6px; border-radius: 7px; }
+.sc-day:hover { background: var(--panel2); }
+.sc-day input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.sc-list { display: flex; flex-direction: column; }
+.sc-game { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.sc-game:last-child { border-bottom: 0; }
+.sc-when { font: 700 14px var(--f-num); text-align: center; line-height: 1.25; }
+.sc-when small { display: block; font: 500 11px var(--f-text); color: var(--muted); margin-top: 2px; }
+.sc-when.live { color: var(--live); }
+.sc-when.final { color: var(--muted); }
+.sc-teams { display: flex; flex-direction: column; gap: 7px; min-width: 0; max-width: 440px; }
+.sc-team { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; font-size: 14.5px; }
+.sc-team .sc-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-team .sc-sc { margin-left: auto; font: 700 15px var(--f-num); padding-left: 10px; }
+.sc-team.lost { color: var(--muted); font-weight: 500; }
+.sc-logo { width: 26px; height: 26px; object-fit: contain; flex: none; }
+.sc-nologo { width: 26px; height: 26px; flex: none; border-radius: 50%; background: var(--panel3); }
+.sc-meta { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.sc-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.sc-bets { cursor: pointer; border: 1px solid var(--accent); color: var(--accent); background: transparent; border-radius: 999px; font-size: 11.5px; font-weight: 700; padding: 2px 9px; white-space: nowrap; }
+.sc-bets:hover { background: var(--accent); color: var(--accent-ink); }
+.sc-empty { padding: 18px 14px; color: var(--muted); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .sc-head { gap: 8px; }
+  .sc-tabs { width: 100%; overflow-x: auto; }
+  .sc-tabs button { flex: 1 0 auto; padding: 7px 10px; }
+  .sc-nav { width: 100%; justify-content: space-between; }
+  .sc-game { grid-template-columns: 64px minmax(0, 1fr); gap: 4px 10px; padding: 8px 12px; }
+  .sc-side { grid-column: 2; align-items: flex-start; }
+  .sc-side:empty { display: none; }
+  .sc-when { font-size: 13px; }
+  .sc-team { font-size: 14px; gap: 8px; }
+  .sc-logo, .sc-nologo { width: 22px; height: 22px; }
+}
+
 @media (max-width: 640px) {
   .show-sm { display: flex !important; }
   .wrap { padding: 0 10px; }
@@ -539,6 +587,19 @@ textarea.big { min-height: 220px; font: 12.5px/1.5 var(--f-mono); }
     </div>
     <div class="sl-sum" id="slateSum"></div>
     <div id="slate"></div>
+  </section>
+  <section class="panel" id="schedPanel">
+    <div class="panel-head sc-head">
+      <h2 class="sc-toggle" id="schedToggle" title="Show / hide the schedule">Schedule <span class="sc-caret" aria-hidden="true">▾</span></h2>
+      <div class="sc-tabs" id="schedTabs"></div>
+      <div class="sc-nav" id="schedNav">
+        <button class="btn ghost sc-arrow" id="schedPrev" aria-label="Previous day">‹</button>
+        <label class="sc-day"><span id="schedDay"></span><input type="date" id="schedPick" aria-label="Pick a day"></label>
+        <button class="btn ghost sc-arrow" id="schedNext" aria-label="Next day">›</button>
+        <button class="btn ghost" id="schedToday">Today</button>
+      </div>
+    </div>
+    <div id="sched"></div>
   </section>
   <section class="panel">
     <div class="panel-head">
@@ -5445,7 +5506,138 @@ function tableOrder(a, b) {
   return (b.createdAt || '') < (a.createdAt || '') ? -1 : (b.createdAt || '') > (a.createdAt || '') ? 1 : 0;
 }
 function renderAll() {
-  renderBanners(); renderSaveChip(); renderSlate(); renderFilters(); renderTable();
+  renderBanners(); renderSaveChip(); renderSlate(); renderSchedule(); renderFilters(); renderTable();
+}
+
+/* ---------- Schedule: a day of NFL / NBA / NHL / college football / college basketball from the ESPN boards the
+   tracker already reads (same cache, so no extra requests for days it has loaded). The tab and open/shut are remembered
+   on this device; the day always starts on today. ---------- */
+var SCHED_TABS = [['NFL', 'NFL'], ['NBA', 'NBA'], ['NHL', 'NHL'], ['NCAAF', 'College football'], ['NCAAB', 'College basketball']];
+var schedUi = (function () {
+  var u = { key: 'NBA', day: null, shut: false, seq: 0, shown: '' };
+  try { var v = JSON.parse(localStorage.getItem('bt.sched') || '{}'); if (v.key && SCHED_TABS.some(function (t) { return t[0] === v.key; })) u.key = v.key; u.shut = !!v.shut; } catch (e) {}
+  return u;
+})();
+function schedSave() { try { localStorage.setItem('bt.sched', JSON.stringify({ key: schedUi.key, shut: schedUi.shut })); } catch (e) {} }
+function schedDayLabel(d) {
+  var t = localYmd(), x = new Date(d + 'T12:00:00');
+  var name = x.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  if (d === t) return 'Today · ' + name;
+  if (d === P.addDays(t, 1)) return 'Tomorrow · ' + name;
+  if (d === P.addDays(t, -1)) return 'Yesterday · ' + name;
+  return name;
+}
+// the open bets and all bets on each game: { eventId: { n, risk } }
+function schedBetsByGame() {
+  var out = {};
+  state.bets.forEach(function (b) {
+    var seen = {};
+    (b.legs || []).forEach(function (l) {
+      if (!l.eventId || seen[l.eventId]) return;
+      seen[l.eventId] = 1;
+      var o = out[l.eventId] || (out[l.eventId] = { n: 0, risk: 0, ids: [] });
+      o.n++; o.risk += G.stakeOf(b); o.ids.push(b.id);
+    });
+  });
+  return out;
+}
+function schedTeamHtml(s, ev, other) {
+  var showScore = ev.status === 'in' || ev.status === 'final';
+  var lost = ev.status === 'final' && s.score != null && other.score != null && s.score < other.score;
+  return '<div class="sc-team' + (lost ? ' lost' : '') + '">' +
+    (s.logo ? '<img class="sc-logo" src="' + esc(s.logo) + '" alt="" loading="lazy" onerror="this.className=\'sc-nologo\';this.removeAttribute(\'src\')">' : '<span class="sc-nologo"></span>') +
+    '<span class="sc-nm">' + esc(s.name || s.short || s.abbr || '') + '</span>' +
+    (showScore && s.score != null ? '<span class="sc-sc">' + esc(String(s.score)) + '</span>' : '') + '</div>';
+}
+function schedLine(ev) {
+  var m = ev.mkt, bits = [];
+  if (!m || ev.status !== 'scheduled') return '';
+  if (m.spreadHome != null && m.spreadHome !== 0) {
+    var homeFav = m.spreadHome < 0, fav = homeFav ? ev.home : ev.away, ln = homeFav ? m.spreadHome : (m.spreadAway != null ? m.spreadAway : -m.spreadHome);
+    bits.push((fav.abbr || fav.short) + ' ' + ln);
+  } else if (m.spreadHome === 0) bits.push('Pick');
+  if (m.total != null) bits.push('O/U ' + m.total);
+  return bits.length ? '<div class="sc-meta">' + esc(bits.join(' · ')) + '</div>' : '';
+}
+function schedGamesHtml(evs) {
+  var mine = schedBetsByGame();
+  return '<div class="sc-list">' + evs.slice().sort(function (a, b) { return Date.parse(a.date) - Date.parse(b.date) || String(a.away.name).localeCompare(String(b.away.name)); }).map(function (ev) {
+    var d = new Date(ev.date), when;
+    if (ev.status === 'in') when = '<div class="sc-when live">LIVE<small>' + esc(ev.detail || '') + '</small></div>';
+    else if (ev.status === 'final') when = '<div class="sc-when final">Final<small>' + esc(ev.detail && !/^final$/i.test(ev.detail) ? ev.detail.replace(/^final\/?/i, '') : '') + '</small></div>';
+    else if (ev.status === 'postponed' || ev.status === 'cancelled') when = '<div class="sc-when final">' + esc(ev.status === 'postponed' ? 'Postponed' : 'Cancelled') + '</div>';
+    else when = '<div class="sc-when">' + esc(isNaN(d) ? 'TBD' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '').toLowerCase()) + (ev.tv ? '<small>' + esc(ev.tv) + '</small>' : '') + '</div>';
+    var b = mine[ev.id];
+    var side = b ? '<button class="sc-bets" data-ev="' + esc(ev.id) + '" data-day="' + esc(localYmd(d)) + '" title="Show these bets in My Bets">' + b.n + ' bet' + (b.n === 1 ? '' : 's') + ' · ' + esc(fmtMoney(b.risk)) + '</button>' : '';
+    return '<div class="sc-game">' + when + '<div class="sc-teams">' + schedTeamHtml(ev.away, ev, ev.home) + schedTeamHtml(ev.home, ev, ev.away) + schedLine(ev) + '</div><div class="sc-side">' + side + '</div></div>';
+  }).join('') + '</div>';
+}
+function renderSchedule() {
+  var panel = $('#schedPanel');
+  if (!panel) return;
+  var today = localYmd();
+  if (!schedUi.day) schedUi.day = today;
+  panel.classList.toggle('shut', schedUi.shut);
+  $('#schedTabs').innerHTML = SCHED_TABS.map(function (t) { return '<button data-k="' + t[0] + '" class="' + (schedUi.key === t[0] ? 'on' : '') + '" title="' + esc(t[1]) + '">' + esc(t[0]) + '</button>'; }).join('');
+  $('#schedDay').textContent = schedDayLabel(schedUi.day);
+  $('#schedPick').value = schedUi.day;
+  $('#schedToday').style.visibility = schedUi.day === today ? 'hidden' : '';
+  if (schedUi.shut) return;
+  var key = schedUi.key, day = schedUi.day, want = key + '|' + day, my = ++schedUi.seq, el = $('#sched');
+  if (schedUi.shown !== want) el.innerHTML = '<div class="sc-empty">Loading the ' + esc(sportLabel(key)) + ' schedule…</div>';
+  board(key, ymdToEspn(day)).then(function (r) {
+    if (my !== schedUi.seq) return;   // the tab or day changed meanwhile
+    // a day's board can hold a game that starts after midnight Eastern on the next local day — keep the ones on this day
+    var evs = (r.events || []).filter(function (e) { return !e.date || localYmd(new Date(e.date)) === day; });
+    schedUi.shown = want;
+    if (evs.length) { el.innerHTML = schedGamesHtml(evs); return; }
+    el.innerHTML = '<div class="sc-empty">' + (r.err ? 'Couldn\'t load the schedule (' + esc(r.err.message || 'feed error') + ') — it will try again.' : 'No ' + esc(sportLabel(key)) + ' games on ' + esc(schedDayLabel(day).replace(/^.* · /, '')) + '.') +
+      ' <button class="btn" id="schedFind">Next game day ›</button></div>';
+  }, function (e) {
+    if (my !== schedUi.seq) return;
+    schedUi.shown = '';
+    el.innerHTML = '<div class="sc-empty">Couldn\'t load the schedule (' + esc(e.message || 'network error') + ') — it will try again in a minute.</div>';
+  });
+}
+// the next day (up to 2 weeks on) with games in this league — the NFL plays 3 days a week, college football 1–2
+function schedFindNext() {
+  var key = schedUi.key, start = schedUi.day, my = ++schedUi.seq, i = 0;
+  $('#sched').innerHTML = '<div class="sc-empty">Looking for the next ' + esc(sportLabel(key)) + ' games…</div>';
+  schedUi.shown = '';
+  (function step() {
+    if (my !== schedUi.seq) return;
+    if (++i > 14) { $('#sched').innerHTML = '<div class="sc-empty">No ' + esc(sportLabel(key)) + ' games in the next two weeks.</div>'; return; }
+    var d = P.addDays(start, i);
+    board(key, ymdToEspn(d)).then(function (r) {
+      if ((r.events || []).some(function (e) { return localYmd(new Date(e.date)) === d; })) { schedUi.day = d; renderSchedule(); }
+      else step();
+    }, step);
+  })();
+}
+function schedInit() {
+  if (!$('#schedPanel')) return;
+  $('#schedToggle').onclick = function () { schedUi.shut = !schedUi.shut; schedSave(); renderSchedule(); };
+  $('#schedTabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-k]'); if (!b) return;
+    schedUi.key = b.getAttribute('data-k'); schedSave(); renderSchedule();
+  });
+  $('#schedPrev').onclick = function () { schedUi.day = P.addDays(schedUi.day, -1); renderSchedule(); };
+  $('#schedNext').onclick = function () { schedUi.day = P.addDays(schedUi.day, 1); renderSchedule(); };
+  $('#schedToday').onclick = function () { schedUi.day = localYmd(); renderSchedule(); };
+  $('#schedPick').addEventListener('change', function (e) { if (e.target.value) { schedUi.day = e.target.value; renderSchedule(); } });
+  $('#sched').addEventListener('click', function (e) {
+    if (e.target.closest('#schedFind')) { schedFindNext(); return; }
+    var t = e.target.closest('.sc-bets'); if (!t) return;
+    // show that game's day in My Bets and jump there
+    var d = t.getAttribute('data-day'), today = localYmd();
+    if (d === today) slateUi.period = 'today';
+    else if (d === P.addDays(today, -1)) slateUi.period = 'yesterday';
+    else { slateUi.period = 'range'; slateUi.from = d; slateUi.to = d; }
+    renderSlate();
+    $('#slatePanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  // live scores: redraw once a minute while a shown game is on (the board itself caches live days for 60 s)
+  setInterval(function () { if (!schedUi.shut && document.visibilityState !== 'hidden') renderSchedule(); }, 60000);
 }
 
 function renderBanners() {
@@ -6734,6 +6926,7 @@ function canonicalise() {
 
 /* =================== boot =================== */
 function wireSlate() {
+  schedInit();
   $('#slatePeriods').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-p]'); if (!b) return;
     slateUi.period = b.getAttribute('data-p'); renderSlate();
