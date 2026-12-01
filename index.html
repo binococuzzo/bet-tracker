@@ -3321,6 +3321,11 @@ function gradeBet(bet, evs, ctxs) {
   if (!bet.legs || !bet.legs.length) return null;
   if (bet.kind === 'future' || bet.kind === 'round_robin') return null;
   var lr = bet.legs.map(function (l) { return l.eventId && evs[l.eventId] ? gradeLeg(l, evs[l.eventId], ctxs[l.eventId]) : null; });
+  return combineLegs(bet, lr);
+}
+// a bet's result from its legs' results (also used by the 24-hour box-score re-check, which re-grades only the props)
+function combineLegs(bet, lr) {
+  if (!bet.legs || !bet.legs.length || bet.result === 'cashed' || bet.kind === 'future' || bet.kind === 'round_robin') return null;
   var review = lr.some(function (r) { return r && r.review; });
   var notes = lr.map(function (r) { return r && r.note; }).filter(Boolean);
   if (bet.legs.length === 1) {
@@ -3805,7 +3810,7 @@ var api = {
   STAT_PATH: STAT_PATH, round2: round2, amOdds: amOdds, amToDec: amToDec, decToAm: decToAm, toWin: toWin,
   setFx: setFx, fxOf: fxOf, rate: rate, stakeOf: stakeOf, winOf: winOf, profitOf: profitOf, isSettled: isSettled, profitFor: profitFor,
   normScoreboard: normScoreboard, normTsdb: normTsdb, tsdbDate: tsdbDate, normWr: normWr, wrHalves: wrHalves, wrFinalCheck: wrFinalCheck, sameGame: sameGame, plausibleFor: plausibleFor, scoringPlays: scoringPlays, scorerOf: scorerOf, slimMarket: slimMarket, mapStatus: mapStatus, nameKey: nameKey, phon: phon,
-  golfMatch: golfMatch, golfPairById: golfPairById, isGolfMatchup: isGolfMatchup, fmtPar: fmtPar,
+  combineLegs: combineLegs, golfMatch: golfMatch, golfPairById: golfPairById, isGolfMatchup: isGolfMatchup, fmtPar: fmtPar,
   matchPlayer: matchPlayer, matchPlayerInfo: matchPlayerInfo, playerStats: playerStats, statValue: statValue, teamScore: teamScore, matchEvent: matchEvent,
   rankCandidates: rankCandidates, gradeLeg: gradeLeg, gradeBet: gradeBet, provisional: provisional, periodScores: periodScores,
   exposure: exposure, positions: positions, lineValue: lineValue, clvOf: clvOf, bucket: bucket, summarize: summarize,
@@ -4550,10 +4555,10 @@ function golfPairsFor(tour) {
     });
   });
 }
-function summary(key, id) {
-  if (sumCache[id]) return Promise.resolve(sumCache[id]);
+function summary(key, id, fresh) {
+  if (sumCache[id] && !fresh) return Promise.resolve(sumCache[id]);
   var sp = sportByKey(key);
-  return fetchJson(ESPN + sp.path + '/summary?event=' + id).then(function (j) { var r = { players: G.playerStats(j), scoring: G.scoringPlays(j), pp: G.ppGoals(j), fb: G.firstBasket(j), qs: G.periodStats(j) }; sumCache[id] = r; return r; });
+  return fetchJson(ESPN + sp.path + '/summary?event=' + id + (fresh ? '&_=' + Date.now() : '')).then(function (j) { var r = { players: G.playerStats(j), scoring: G.scoringPlays(j), pp: G.ppGoals(j), fb: G.firstBasket(j), qs: G.periodStats(j) }; sumCache[id] = r; return r; });
 }
 function roster(key, teamId) {
   var ck = key + '|' + teamId;
@@ -4999,12 +5004,77 @@ function refresh(opts) {
     }).slice(0, 12);
     return todo.reduce(function (p, b) { return p.then(function () { return attachBet(b).then(function (c) { if (c) changed = true; }); }); }, Promise.resolve());
   }).then(function () {
+    return boxRecheck().then(function (c) { if (c) changed = true; }, function (e) { log('box-score re-check failed: ' + e.message); });
+  }).then(function () {
     if (changed) saveBets();
     setSync('Scores ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
     renderAll();
   }).catch(function (e) {
     log('refresh failed: ' + e.message); setSync('Score check failed — ' + e.message);
   }).then(function () { refreshing = false; });
+}
+
+/* Box scores read again a day later. ESPN corrects stats after the game (Franz Wagner, ORL @ DET Nov 29: 7 rebounds when
+   the tracker graded, 6 the next day — the under won), so every prop leg on an ESPN game is checked once more 27 hours after
+   the start (~24 h after the end). A bet the tracker graded whose result or payout changes is re-graded and flagged
+   ("Stat correction: …" in Needs review); changed numbers on legs are updated either way. Bets graded by hand are never
+   touched. Older games with no check yet are worked through 6 a minute, newest first. */
+var BOX_RECHECK_MS = 27 * 3600e3, BOX_RECHECK_PER_RUN = 6;
+function boxRecheckDue(l, now) {
+  return l.type === 'prop' && !!l.eventId && !/^(tsdb|wr)/.test(l.eventId) && l.eventStatus === 'final' && !l.boxChecked &&
+    !!l.eventDate && now - Date.parse(l.eventDate) > BOX_RECHECK_MS;
+}
+function boxRecheck() {
+  var now = Date.now(), games = {}, list = [];
+  state.bets.forEach(function (b) {
+    if (!isSettled(b)) return;
+    b.legs.forEach(function (l) { if (boxRecheckDue(l, now) && !games[l.eventId]) { games[l.eventId] = { key: l.eventLeague, at: Date.parse(l.eventDate) }; list.push(l.eventId); } });
+  });
+  if (!list.length) return Promise.resolve(0);
+  list.sort(function (a, b) { return games[b].at - games[a].at; });
+  var fixed = [];
+  return Promise.all(list.slice(0, BOX_RECHECK_PER_RUN).map(function (id) {
+    return summary(games[id].key, id, true).then(function (ctx) { return boxRecheckGame(id, ctx, fixed); },
+      function (e) { log('box-score re-check ' + id + ': ' + e.message + ' — will try again'); return false; });
+  })).then(function (rs) {
+    if (fixed.length) toast(fixed.length + ' bet' + (fixed.length === 1 ? '' : 's') + ' re-graded after an ESPN stat correction: ' +
+      fixed.map(function (f) { return f; }).join('; ') + ' — find ' + (fixed.length === 1 ? 'it' : 'them') + ' under Needs review');
+    return rs.some(Boolean);
+  });
+}
+function boxRecheckGame(id, ctx, fixed) {
+  var stamp = new Date().toISOString(), changed = false;
+  state.bets.forEach(function (b) {
+    var mine = [];
+    b.legs.forEach(function (l, i) { if (l.eventId === id && l.type === 'prop') mine.push(i); });
+    if (!mine.length) return;
+    function mark() { mine.forEach(function (i) { if (!b.legs[i].boxChecked) { b.legs[i].boxChecked = stamp; changed = true; } }); }
+    if (!isSettled(b) || b.gradedBy !== 'auto' || b.result === 'cashed') { mark(); return; }
+    var lr = b.legs.map(function (l, i) {
+      if (mine.indexOf(i) >= 0) return G.gradeLeg(l, evIndex[l.eventId] || synthEvent(l), ctx);
+      return l.result ? { result: l.result, actual: l.actual, note: l.gradeNote } : null;
+    });
+    if (mine.some(function (i) { return !lr[i] || !lr[i].result; })) { mark(); return; }   // the box score didn't settle it this time — leave as it was
+    var notes = [];
+    mine.forEach(function (i) {
+      var l = b.legs[i], r = lr[i];
+      if (r.result === l.result && String(r.actual) === String(l.actual)) return;
+      if (l.actual != null && r.actual != null && String(r.actual) !== String(l.actual))
+        notes.push((l.playerName || P.titleCase(l.player || '')) + ' ' + (P.STAT_LABEL[l.stat] || l.stat) + ' ' + l.actual + ' → ' + r.actual);
+      l.result = r.result; l.actual = r.actual; l.gradeNote = r.note; b.updatedAt = stamp; changed = true;
+    });
+    var g = lr.every(Boolean) ? G.combineLegs(b, lr) : null;
+    if (g && g.result && (g.result !== b.result || Math.abs((+g.profit || 0) - (+b.profit || 0)) > 0.005)) {
+      var was = b.result;
+      b.result = g.result; b.profit = g.profit; b.gradedAt = stamp; b.updatedAt = stamp;
+      b.needsReview = true;
+      b.reviewNote = 'Stat correction' + (notes.length ? ': ' + notes.join(', ') : '') + ' — re-graded ' + resLabel(was) + ' → ' + resLabel(g.result);
+      log('re-graded ' + b.id + ' ' + was + ' → ' + g.result + ' (box score corrected' + (notes.length ? ': ' + notes.join(', ') : '') + ')');
+      fixed.push((notes[0] || legText(b.legs[mine[0]])) + ' (' + resLabel(was) + ' → ' + resLabel(g.result) + ')');
+    } else if (notes.length) log('box score corrected on ' + b.id + ' (result unchanged): ' + notes.join(', '));
+    mark();
+  });
+  return changed;
 }
 
 /* =================== money & formatting =================== */
