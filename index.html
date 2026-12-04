@@ -1501,7 +1501,8 @@ function parseLeg(seg, ctx) {
     var lowGoal = leg.stat === 'goals' && leg.line != null && leg.line <= 0.5;
     // nobody bets a player over 2.5 goals/runs — but "Draisaitl 2+ goals" is a player's count, not a game total
     var bigLine = leg.stat !== 'pts' && leg.line != null && leg.line >= 1.5 && !(plusCount && cand && !candTeam);
-    if (unit && (!cand || candTeam || tw || gameWord || bigLine) && !(lowGoal && cand && !candTeam)) {
+    // "team total" said = a team's total even when the name isn't a known team ("Montana team total over 71.5 points" had become a points prop for a player Montana)
+    if (unit && (!cand || candTeam || tw || gameWord || bigLine || tt) && !(lowGoal && cand && !candTeam)) {
       leg.type = tt ? 'team_total' : 'total'; leg.stat = null;
       T = teams(); leg.team = T.team; leg.opponent = T.opp;
     } else if (GAME_STATS[leg.stat] && leg.line != null && leg.ou && (!cand || candTeam)) {
