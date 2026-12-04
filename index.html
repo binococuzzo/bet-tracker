@@ -1405,8 +1405,9 @@ function parseLeg(seg, ctx) {
   // a named round wins: "KO in round 1" is a round bet that also needs the KO
   if (leg.round != null && (!leg.type || leg.type === 'method')) leg.type = 'round';
   if (leg.type === 'round' && leg.method === 'dec') leg.method = null;
-  if (b.take(/(?<![\w])(?:fight\s+)?(?:goes|go|going|to go)\s+(?:the\s+)?distance(?![\w])/)) { leg.type = 'distance'; leg.ou = 'yes'; }
-  else if (b.take(/(?<![\w])(?:(?:doesn'?t|does not|won'?t|will not)\s+go\s+(?:the\s+)?distance|inside\s+the\s+distance|itd)(?![\w])/)) { leg.type = 'distance'; leg.ou = 'no'; }
+  // the "no" wordings first — "doesn't go the distance" holds "go the distance" (it had been read as goes the distance)
+  if (b.take(/(?<![\w])(?:(?:fight\s+)?(?:doesn'?t|does not|won'?t|will not|not to|not|never|isn'?t going to|is not going to)\s+(?:go|goes|going)\s+(?:the\s+)?distance|inside\s+the\s+distance|itd)(?![\w])/)) { leg.type = 'distance'; leg.ou = 'no'; }
+  else if (b.take(/(?<![\w])(?:fight\s+)?(?:goes|go|going|to go)\s+(?:the\s+)?distance(?![\w])/)) { leg.type = 'distance'; leg.ou = 'yes'; }
   if (leg.line == null && (m = b.take(/(?<![\w])(over|under|o|u)\s*(\d+(?:\.\d+)?)(?![\w]|\.\d)/))) {
     leg.ou = m[1][0] === 'o' ? 'over' : 'under'; leg.line = +m[2]; mark(m); ouAt = m.index;
     if (leg.type === 'method' || leg.type === 'round') {} else if (!leg.type && /round/.test(seg)) leg.type = 'rounds_total';
