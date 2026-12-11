@@ -2708,6 +2708,7 @@ function nameKey(s) {
   return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, '')
     .replace(/\b([a-z])\.\s?(?=[a-z]\.)/g, '$1').replace(/\b([a-z]{1,2})\.(?=\s)/g, '$1')   // "A.J." / "A. J." / "T.J." = aj / tj
+    .replace(/([a-z])['’]s(?![a-z])/g, '$1')   // "Saint Mary's" = "saint mary" — the typed bet loses its 's in normalize
     .replace(/[^a-z0-9& ]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function phon(s) {
@@ -5281,6 +5282,12 @@ function staticChip(label, value, need) {
 function renderMultiPreview(el, r) {
   var unsure = r.bets.filter(function (x) { return x.r.confidence < 0.5; }).length;
   var placed = state.overrides.placedDate || '';
+  // "yesterday" in every line: each bet is saved as placed that day, so the box says so (it used to keep showing today)
+  if (!placed) {
+    var days = r.bets.map(function (x) { return x.r.bet.placedDate || ''; });
+    if (days[0] && days.every(function (d) { return d === days[0]; })) placed = days[0];
+  }
+  var mixed = !state.overrides.placedDate && r.bets.some(function (x) { return x.r.bet.placedDate !== (placed || localYmd()); });
   var html = '<div class="pv-row muted" style="font-size:13px">' + r.bets.length + ' bets found, one per line. To fix one, edit its line in the box above.' +
     '<label style="margin-left:auto;display:flex;gap:6px;align-items:center">Placed <input type="date" id="pvPlaced" max="' + localYmd() + '" value="' + esc(placed || localYmd()) + '"></label></div><div class="pv-legs">';
   r.bets.forEach(function (x, i) {
@@ -5293,6 +5300,7 @@ function renderMultiPreview(el, r) {
     if (b.book) html += staticChip('Book', b.book);
     if (b.source) html += staticChip('Tipster', b.source);
     if (b.live) html += staticChip('Live', 'Yes');
+    if (mixed && b.placedDate && b.placedDate !== localYmd()) html += staticChip('Placed', fmtDay(b.placedDate));
     if (x.r.issues.length) html += '<span class="issues-inline">⚠ ' + esc(x.r.issues.join(' · ')) + '</span>';
     html += '</div>';
   });
