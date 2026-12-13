@@ -1558,6 +1558,10 @@ function aliasReG(a) {
 
 function parse(text, opts) {
   opts = opts || {};
+  // "Keenan Allen:" on its own line, then "- 50 receiving yards / - 5 receptions / - To score a touchdown: odds +1700, risk 25":
+  // the name heads every bullet — read as "Keenan Allen: 50 receiving yards, 5 receptions, To score a touchdown: …"
+  var joined = nameOverBullets(text);
+  if (joined) { var jr = parse(joined, opts); jr.bet.rawText = String(text); return jr; }
   // two or more prices on one line, with no ticket type said, is one parlay priced leg by leg
   // ("Yves Missi: 15 points and rebounds odds +120. LaMelo Ball: 14 assists and rebounds. Odds: +115. Wagered $150")
   if (!opts.asParlay) {
@@ -2095,9 +2099,25 @@ function stakeOnLastLine(lines) {
   if (!lines.every(function (l) { return /^[-•*·]\s*\S/.test(l) && /(?<![\w.])[+-]\d{3,5}(?![\w]|\.\d|\d)/.test(l); })) return false;
   return STAKE_WORD.test(lines[lines.length - 1]) && !lines.slice(0, -1).some(function (l) { return STAKE_WORD.test(l); });
 }
+/* a player's name alone on a line ending in a colon, then 2+ bullet lines (and maybe price / stake lines): one ticket on that
+   player — returns the text as one line ("Name: leg, leg, leg, price") or null */
+function nameOverBullets(text) {
+  var lines = String(text || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+  if (lines.length < 3) return null;
+  var head = lines[0], mm = /^([^\d:]+):$/.exec(head);
+  if (!mm || mm[1].trim().split(/\s+/).length > 4) return null;
+  if (/(?<![\w])(?:parlay|parlayed|sgp|same[\s-]game|teaser|round[\s-]?robin|bets?|picks?|plays?|legs?|odds|wager(?:ed)?|risk|stake|tail|today|tonight|game)(?![\w])/i.test(head)) return null;
+  for (var si = 0; si < SPORTS.length; si++) if (SPORTS[si].re.test(head)) return null;
+  var rest = lines.slice(1), nb = 0, k = 0;
+  while (k < rest.length && /^[-•*·]\s*\S/.test(rest[k])) { nb++; k++; }
+  if (nb < 2 || !rest.slice(k).every(moneyOnlyLine)) return null;
+  if (rest.filter(function (l) { return STAKE_WORD.test(l); }).length > 1) return null;   // each bullet staked: separate bets
+  return head + ' ' + rest.map(function (l) { return l.replace(/^[-•*·]\s*/, '').replace(/[.,;]+$/, ''); }).join(', ');
+}
 function parseMany(text, opts) {
   var lines = String(text || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
   if (lines.length < 2) return null;
+  if (nameOverBullets(text)) return null;   // "Keenan Allen:" over bullet legs: one ticket on that player
   if (stakeOnLastLine(lines)) return null;   // legs priced one by one, one stake at the end: one parlay
   if (/(?<![\w])(parlay|teaser|round[\s-]*robin|rr|sgp|same game)(?![\w])/i.test(text)) return null;
   if (bulletParlay(text)) return null;   // "- leg / - leg / Odds +4500, wager $100": one parlay
