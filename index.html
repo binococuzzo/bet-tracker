@@ -3002,6 +3002,9 @@ function rankOf(c, o) {
   // tennis players play day after day: a match that began 4+ hours before the bet was placed was most likely over already —
   // the bet is on the next one (Monnet won on Nov 25 and played again on the 27th). Still used when it's the only match.
   if (c.ev.kind === 'tennis' && st === 'final' && o.now != null && o.now - c.startMs > 4 * 3600e3) return 7;
+  // a game still shown "not started" 6+ h after its kickoff is a feed that never updated (World Rugby's Japan League One D2
+  // game sat at "U" all day) or a postponement — not what a bet placed now is on (Sharks -23.5 went to Shimizu Blue Sharks, 2026-12-12)
+  if (st === 'scheduled' && o.now != null && !c.ev.timeTbd && o.now - c.startMs > 6 * 3600e3) return 6;
   if (c.day === o.anchor && st === 'scheduled') return 2;
   if (c.day === o.anchor && st === 'final') return 3;
   if (o.placedHour != null && o.placedHour < 6 && c.day === prevDay(o.anchor) && c.hour >= 17) return 4;
