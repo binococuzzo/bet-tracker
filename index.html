@@ -1412,7 +1412,7 @@ function parseLeg(seg, ctx) {
     leg.ou = m[1][0] === 'o' ? 'over' : 'under'; leg.line = +m[2]; mark(m); ouAt = m.index;
     if (leg.type === 'method' || leg.type === 'round') {} else if (!leg.type && /round/.test(seg)) leg.type = 'rounds_total';
   }
-  var st = b.take(/⟨stat:(\w+)⟩/), plusCount = false;
+  var st = b.take(/⟨stat:(\w+)⟩/), plusCount = false, bareCount = false;
   if (st) {
     leg.stat = st[1]; mark(st);
     // "Chris Olave: most receiving yards in the game": a game-leader prop — he needs the game high, no line
@@ -1430,7 +1430,8 @@ function parseLeg(seg, ctx) {
       var one = /(?<![\w])(?:(?:to\s+)?(?:record|get|have|register|tally|score)\s+)?(?:an?|one)\s*$/.exec(pre);
       if (nm && !/[+-]$/.test(pre.slice(0, nm.index))) {
         var n = +nm[1]; leg.ou = 'over'; leg.line = Number.isInteger(n) ? n - 0.5 : n;
-        plusCount = !!nm[2];
+        // "Hedman 2 goals" (a whole count, no over / under said) is said like "2+ goals" — a player's count (was read as a game total, 2026-12-13)
+        plusCount = !!nm[2]; bareCount = !nm[2] && Number.isInteger(n);
         b.blank(nm.index, nm[0].length); mark(nm);
       } else if (one && leg.stat !== 'anytime') {
         leg.ou = 'over'; leg.line = 0.5; b.blank(one.index, one[0].length); mark(one);
@@ -1501,7 +1502,7 @@ function parseLeg(seg, ctx) {
     var candTeam = cand && isTeamish(cand.text, ctx);
     var lowGoal = leg.stat === 'goals' && leg.line != null && leg.line <= 0.5;
     // nobody bets a player over 2.5 goals/runs — but "Draisaitl 2+ goals" is a player's count, not a game total
-    var bigLine = leg.stat !== 'pts' && leg.line != null && leg.line >= 1.5 && !(plusCount && cand && !candTeam);
+    var bigLine = leg.stat !== 'pts' && leg.line != null && leg.line >= 1.5 && !((plusCount || (bareCount && g.length === 1)) && cand && !candTeam);
     // "team total" said = a team's total even when the name isn't a known team ("Montana team total over 71.5 points" had become a points prop for a player Montana)
     if (unit && (!cand || candTeam || tw || gameWord || bigLine || tt) && !(lowGoal && cand && !candTeam)) {
       leg.type = tt ? 'team_total' : 'total'; leg.stat = null;
