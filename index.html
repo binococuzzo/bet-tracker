@@ -1774,7 +1774,7 @@ function parse(text, opts) {
       if (!/^[a-z][a-z'.\s-]*$/.test(nameOnly) || ML_RE.test(' ' + nameOnly + ' ')) continue;
       var nl = parseLeg(nxt.trim(), ctx);
       // (an over/under with no teams — "a point", "over 6.5" — belongs to the name before it: "Oilers, over 6.5")
-      if (nl && (nl.needsPlayer || (nl.type === 'total' && !nl.team && !nl.opponent))) parts.splice(pi, 2, nameOnly + ' ' + nxt.trim());
+      if (nl && (nl.needsPlayer || bareGameTd(nl) || (nl.type === 'total' && !nl.team && !nl.opponent))) parts.splice(pi, 2, nameOnly + ' ' + nxt.trim());
     }
     var players = [];
     parts.forEach(function (part) {
@@ -1825,8 +1825,8 @@ function parse(text, opts) {
   // one player, several stats: "Jalen Johnson: 15 points, 10 assists, 10 rebounds" — a stat with no player is the last named player's
   for (var pi2 = 1; pi2 < legs.length; pi2++) {
     var cur = legs[pi2], prev = legs[pi2 - 1];
-    if (cur.type === 'prop' && cur.needsPlayer && !cur.player && !cur.team && cur.stat && prev.type === 'prop' && prev.player) {
-      cur.player = prev.player; delete cur.needsPlayer;
+    if (cur.type === 'prop' && (cur.needsPlayer || bareGameTd(cur)) && !cur.player && !cur.team && cur.stat && prev.type === 'prop' && prev.player) {
+      cur.player = prev.player; delete cur.needsPlayer; delete cur.gameStat; delete cur.wholeGame;
     }
   }
   if (!legs.length) {
@@ -2040,6 +2040,9 @@ function describeLeg(l) {
    own (a header like "Tonight's plays") come back in `skipped`. */
 /* A parlay said without the word "parlay": two or more complete legs and only one price. Returns the legs, or null.
    Legs are split at commas, semicolons and sentence ends — not the period in "St. Louis", "vs." or "T.J." */
+/* a bare "touchdown" / "a TD" (no number, no team) reads as the game's touchdown total — next to a player it is his touchdown
+   ("Devonta Smith, touchdown" had split into a name and a game total, 2026-12-20) */
+function bareGameTd(lg) { return !!lg && lg.type === 'prop' && lg.gameStat && lg.stat === 'td' && lg.ou === 'over' && lg.line === 0.5 && !lg.team && !lg.opponent; }
 function oneTicketLegs(L, raw, ctx) {
   var prices = (String(raw).match(/(?<![\w.])[+-]\d{3,5}(?![\w]|\.\d|\d)/g) || []).length;
   if (prices > 1) return null;   // every leg priced on its own: several bets, or a single with its juice
@@ -2050,7 +2053,7 @@ function oneTicketLegs(L, raw, ctx) {
     if (!/^[a-z][a-z'.\s-]*$/.test(nameOnly) || ML_RE.test(' ' + nameOnly + ' ')) continue;
     var nl = parseLeg(parts[pi + 1].trim(), ctx);
     // ("2 points" alone reads as a total with no teams — it still belongs to the name before it)
-    if (nl && (nl.needsPlayer || (nl.type === 'total' && !nl.team && !nl.opponent))) parts.splice(pi, 2, nameOnly + ' ' + parts[pi + 1].trim());
+    if (nl && (nl.needsPlayer || bareGameTd(nl) || (nl.type === 'total' && !nl.team && !nl.opponent))) parts.splice(pi, 2, nameOnly + ' ' + parts[pi + 1].trim());
   }
   var legs = [];
   for (var i = 0; i < parts.length; i++) {
@@ -2066,6 +2069,7 @@ function oneTicketLegs(L, raw, ctx) {
     var prevP = legs[legs.length - 1];
     if (lg.type === 'prop' && lg.stat && (!lg.player || lg.needsPlayer) && !lg.team && !lg.opponent && prevP && prevP.type === 'prop' && prevP.player) {
       lg.player = prevP.player; delete lg.needsPlayer;
+      delete lg.gameStat; delete lg.wholeGame;   // it is now his stat, not the game's ("…, 4 receptions, touchdown")
       if (prevP.team) { lg.team = prevP.team; lg.opponent = prevP.opponent || null; }
     }
     var solid = (lg.type === 'prop' && lg.player && !lg.needsPlayer && lg.stat && lg.line != null) ||
