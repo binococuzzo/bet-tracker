@@ -3521,6 +3521,24 @@ function betDay(b) {
   var ds = (b.legs || []).map(function (l) { return l.eventDay; }).filter(Boolean).sort();
   return ds[0] || b.gameDate || b.placedDate || null;
 }
+/* cloud sync: the database hands a bet back with its fields in another order, so copies are compared by content, not by text
+   (every bet the laptop sent used to look changed when it came back and was swapped in, throwing away the game being found, 2026-12-21) */
+function canonJson(v) {
+  if (v === null || typeof v !== 'object') { var s = JSON.stringify(v); return s === undefined ? 'null' : s; }
+  if (Array.isArray(v)) return '[' + v.map(canonJson).join(',') + ']';
+  return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined; }).sort().map(function (k) { return JSON.stringify(k) + ':' + canonJson(v[k]); }).join(',') + '}';
+}
+// which copy of a bet to keep: lh / rh / base = fingerprints of this device's copy, the cloud's copy, and the last synced one
+function syncPick(local, remote, lh, rh, base) {
+  if (lh === rh) return 'same';
+  if (base === rh) return 'local';     // only this device changed it
+  if (base === lh) return 'remote';    // only the other device did
+  var lu = String(local.updatedAt || ''), ru = String(remote.updatedAt || '');
+  if (lu !== ru) return lu > ru ? 'local' : 'remote';
+  // same last edit, so only the tracker's own work differs: keep the copy that got further (result, then games found)
+  function work(b) { return (b.result && b.result !== 'pending' ? 100 : 0) + (b.legs || []).filter(function (l) { return l.eventId; }).length; }
+  return work(local) > work(remote) ? 'local' : 'remote';
+}
 function noGame(b) { return !(b.legs || []).some(function (l) { return l.eventId; }); }
 function onSlate(b, today, now) {
   // a bet with no game attached (WXV, a market no feed covers): on today's list while it's open, and on the day it's graded
@@ -3841,7 +3859,7 @@ function marketOf(b) {
   return m;
 }
 
-var api = {
+var api = { canonJson: canonJson, syncPick: syncPick,
   STAT_PATH: STAT_PATH, round2: round2, amOdds: amOdds, amToDec: amToDec, decToAm: decToAm, toWin: toWin,
   setFx: setFx, fxOf: fxOf, rate: rate, stakeOf: stakeOf, winOf: winOf, profitOf: profitOf, isSettled: isSettled, profitFor: profitFor,
   normScoreboard: normScoreboard, normTsdb: normTsdb, tsdbDate: tsdbDate, normWr: normWr, wrHalves: wrHalves, wrFinalCheck: wrFinalCheck, sameGame: sameGame, plausibleFor: plausibleFor, scoringPlays: scoringPlays, scorerOf: scorerOf, slimMarket: slimMarket, mapStatus: mapStatus, nameKey: nameKey, phon: phon,
@@ -4006,6 +4024,18 @@ var LS_CLOUD = 'bt.cloud.session', LS_CLOUD_SETAT = 'bt.cloud.setAt', LS_CLOUD_S
 var cloud = { session: null, synced: null, cursor: '', ready: false, busy: false, err: '', lastSync: null, pushTimer: null, setTimer: null };
 var cloudChain = Promise.resolve();
 function cloudHash(s) { var x = 5381; for (var i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0; return (x >>> 0).toString(36) + '.' + s.length; }
+// a bet's fingerprint, whatever order its fields are in ('~' marks this kind; older saved ones have none)
+var cloudFpCache = {};
+function cloudFp(b) {
+  var plain = cloudHash(JSON.stringify(b)), c = cloudFpCache[b.id];
+  if (c && c.plain === plain) return c.fp;
+  var fp = '~' + cloudHash(G.canonJson(b));
+  if (b.id) cloudFpCache[b.id] = { plain: plain, fp: fp };
+  return fp;
+}
+// bets whose game is being looked up right now: sync leaves them alone until that's done (2 minutes at most)
+var attaching = {};
+function isAttaching(id) { return !!attaching[id] && Date.now() - attaching[id].at < 120000; }
 function cloudLoadSession() { try { return JSON.parse(localStorage.getItem(LS_CLOUD) || 'null'); } catch (e) { return null; } }
 function cloudSaveSession(s) {
   cloud.session = s;
@@ -4052,7 +4082,13 @@ function cloudStart() {
   if (!cloud.session || !state.loaded) return Promise.resolve();
   var k = cloudIdbKeys();
   return Promise.all([idbGet(k.synced).catch(function () { return null; }), idbGet(k.cursor).catch(function () { return null; })]).then(function (v) {
-    cloud.synced = v[0] || {}; cloud.cursor = v[1] || ''; cloud.ready = true;
+    cloud.synced = v[0] || {}; cloud.cursor = v[1] || '';
+    // fingerprints saved before 2026-12-21 depended on field order: convert those of unchanged bets, so nothing looks edited
+    state.bets.forEach(function (b) {
+      var s = cloud.synced[b.id];
+      if (s && s.charAt(0) !== '~' && s === cloudHash(JSON.stringify(b))) cloud.synced[b.id] = cloudFp(b);
+    });
+    cloud.ready = true;
     return cloudSync();
   });
 }
@@ -4080,32 +4116,32 @@ function cloudPull() {
     return cloudRest('GET', q).then(function (rows) { acc = acc.concat(rows || []); return rows && rows.length === 1000 ? page(off + 1000, acc) : acc; });
   }
   return page(0, []).then(function (rows) {
-    var byId = {}, changed = 0, maxAt = cloud.cursor;
+    var byId = {}, changed = 0, maxAt = cloud.cursor, held = false;
     state.bets.forEach(function (b, i) { byId[b.id] = i; });
     var drop = {};
     rows.forEach(function (r) {
       if (r.updated_at > maxAt) maxAt = r.updated_at;
       var i = byId[r.id], L = i == null ? null : state.bets[i], base = cloud.synced[r.id];
+      if (L && isAttaching(r.id)) { held = true; return; }   // read again once its game is found
       if (r.deleted) {
-        if (L && base && cloudHash(JSON.stringify(L)) !== base) return;   // changed here since: keep it, it goes back up
+        if (L && base && cloudFp(L) !== base) return;   // changed here since: keep it, it goes back up
         if (L) { drop[r.id] = 1; changed++; }
         delete cloud.synced[r.id];
         return;
       }
-      var rh = cloudHash(JSON.stringify(r.data));
+      var rh = cloudFp(r.data);
       if (!L) {
         if (base) return;   // deleted here and not yet sent: the tombstone goes up on the push
         state.bets.push(r.data); byId[r.id] = state.bets.length - 1; cloud.synced[r.id] = rh; changed++;
         return;
       }
-      var lh = cloudHash(JSON.stringify(L));
-      if (lh === rh) { cloud.synced[r.id] = rh; return; }
-      if (base === rh) return;   // the cloud still has what we last synced; our change goes up on the push
-      if (base !== lh && String(L.updatedAt || '') > String(r.data.updatedAt || '')) return;   // both changed, ours is newer
+      var pick = G.syncPick(L, r.data, cloudFp(L), rh, base);
+      if (pick === 'same') { cloud.synced[r.id] = rh; return; }
+      if (pick === 'local') return;   // ours goes up on the push
       state.bets[i] = r.data; cloud.synced[r.id] = rh; changed++;
     });
     if (Object.keys(drop).length) state.bets = state.bets.filter(function (b) { return !drop[b.id]; });
-    cloud.cursor = maxAt || cloud.cursor;
+    if (!held) cloud.cursor = maxAt || cloud.cursor;
     if (changed) { log('cloud: took ' + changed + ' change' + (changed === 1 ? '' : 's') + ' from your other device'); saveBets(); renderAll(); }
     return cloudPersist();
   });
@@ -4115,8 +4151,10 @@ function cloudPush() {
   state.bets.forEach(function (b) {
     if (b.example) return;
     seen[b.id] = 1;
-    var h = cloudHash(JSON.stringify(b));
-    if (cloud.synced[b.id] !== h) ups.push({ row: { id: b.id, data: b, deleted: false }, h: h });
+    if (isAttaching(b.id)) return;   // goes up once its game is found
+    var h = cloudFp(b);
+    // a copy, so what is sent is exactly what was fingerprinted
+    if (cloud.synced[b.id] !== h) ups.push({ row: { id: b.id, data: JSON.parse(JSON.stringify(b)), deleted: false }, h: h });
   });
   Object.keys(cloud.synced).forEach(function (id) { if (!seen[id]) ups.push({ row: { id: id, data: {}, deleted: true }, h: null }); });
   if (!ups.length) return Promise.resolve();
@@ -4809,6 +4847,13 @@ function linePlausible(kind, leg) {
   return true;
 }
 function attachBet(bet, opts) {
+  var a = attaching[bet.id] = attaching[bet.id] || { n: 0 };
+  a.n++; a.at = Date.now();
+  function done() { if (--a.n <= 0 && attaching[bet.id] === a) delete attaching[bet.id]; }
+  var p; try { p = attachBetRun(bet, opts); } catch (e) { p = Promise.reject(e); }
+  return p.then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+}
+function attachBetRun(bet, opts) {
   opts = opts || {};
   var legs = bet.legs.filter(function (l) { return !l.eventId && l.type !== 'custom'; });
   if (!legs.length || bet.kind === 'future') return Promise.resolve(false);
