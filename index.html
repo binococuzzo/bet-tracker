@@ -839,6 +839,7 @@ var STATS = [
   ['shots on goal',      'sog',       ['shots on goal','shot on goal','shots on net','shot on net','sog']],
   ['power play points',  'ppp',       ['power play points','power-play points','powerplay points','power play point','power-play point','powerplay point','pp points','pp point','ppp']],
   ['power play goals',   'ppg',       ['power play goals','power-play goals','powerplay goals','power play goal','power-play goal','powerplay goal','pp goals','pp goal','ppg']],
+  ['shutout',            'shutout',   ['to record a shutout','to record shutout','record a shutout','record shutout','to get a shutout','get a shutout','to have a shutout','to post a shutout','post a shutout','to earn a shutout','goalie shutout','shutouts','shutout','shut-out','shut out']],
   ['shots on target',    'sot',       ['shots on target','shot on target','sot']],
   ['shots',              'shots',     ['total shots','shots','shot']],
   ['saves',              'saves',     ['saves']],
@@ -1415,6 +1416,11 @@ function parseLeg(seg, ctx) {
   var st = b.take(/⟨stat:(\w+)⟩/), plusCount = false, bareCount = false;
   if (st) {
     leg.stat = st[1]; mark(st);
+    // a goalie shutout is a yes / no bet ("Postava - Yes, to record shutout"); "no shutout" = under 0.5
+    if (leg.stat === 'shutout') {
+      var yn = b.take(/(?<![\w])(?:-\s*)?(yes|no)(?![\w])/);
+      if (yn && yn[1] === 'no') { leg.ou = 'under'; leg.line = 0.5; }
+    }
     // "Chris Olave: most receiving yards in the game": a game-leader prop — he needs the game high, no line
     var ldr = /(?<![\w])(?:the\s+)?(?:most|highest|top|leading|leader\s+in|lead\s+(?:the\s+game\s+)?in)\s*$/.exec(b.s.slice(0, st.index));
     if (ldr && /^(recYds|rushYds|passYds|rec|rushAtt|rushRecYds|passTd|tackles|sacks|pts|reb|ast|threes|goals|sog|shots|saves|hits|k)$/.test(leg.stat)) {
@@ -1435,7 +1441,7 @@ function parseLeg(seg, ctx) {
         b.blank(nm.index, nm[0].length); mark(nm);
       } else if (one && leg.stat !== 'anytime') {
         leg.ou = 'over'; leg.line = 0.5; b.blank(one.index, one[0].length); mark(one);
-      } else if (/^(anytime|td|goals|hr|firstTd|lastTd|teamFirstTd|ppg|ppp|dd|td3|firstBasket)$/.test(leg.stat)) { leg.ou = 'over'; leg.line = 0.5; }
+      } else if (/^(anytime|td|goals|hr|firstTd|lastTd|teamFirstTd|ppg|ppp|dd|td3|firstBasket|shutout)$/.test(leg.stat)) { leg.ou = 'over'; leg.line = 0.5; }
     }
   }
   var hasHcp = false;
@@ -1966,7 +1972,7 @@ var KIND_OF_STAT = {
   kickPts:'football', yds:'football', pra:'basketball',
   sb:'basketball', tov:'basketball', dd:'basketball', td3:'basketball', ftm:'basketball', threesAtt:'basketball', fga:'basketball', firstBasket:'basketball', pr:'basketball', pa:'basketball', ra:'basketball',
   reb:'basketball', threes:'basketball', stl:'basketball', k:'baseball', hrr:'baseball', hits:'baseball', hr:'baseball',
-  rbi:'baseball', tb:'baseball', bb:'baseball', er:'baseball', outs:'baseball', sot:'soccer', sog:'hockey', ppp:'hockey', ppg:'hockey',
+  rbi:'baseball', tb:'baseball', bb:'baseball', er:'baseball', outs:'baseball', sot:'soccer', sog:'hockey', ppp:'hockey', ppg:'hockey', shutout:'hockey',
 };
 function statKind(k) { return k ? KIND_OF_STAT[k] || null : null; }
 function defaultLeagueForKind(kind, today) {
@@ -2019,6 +2025,7 @@ function describeLeg(l) {
     case 'team_total': return team + ' TT ' + (l.ou === 'under' ? 'u' : 'o') + l.line + per;
     case 'prop':
       if (/^(firstTd|lastTd|teamFirstTd|firstBasket)$/.test(l.stat) || (/^(dd|td3)$/.test(l.stat) && l.ou !== 'under' && +l.line === 0.5)) return cap(l.playerName || l.player || '?') + ' ' + STAT_LABEL[l.stat] + per;
+      if (l.stat === 'shutout') return cap(l.playerName || l.player || '?') + (l.ou === 'under' ? ' no' : '') + ' shutout' + per;
       if (l.gameStat) return (l.wholeGame ? cap(l.team) + '/' + cap(l.opponent) : l.team ? cap(l.teamName || l.team) : 'Game') + ' ' + (l.ou === 'under' ? 'u' : 'o') + l.line + ' ' + (STAT_LABEL[l.stat] || l.stat) + per;
       if (l.leader) return cap(l.playerName || l.player || '?') + ' most ' + (STAT_LABEL[l.stat] || l.stat || '?') + ' in the game';
       return cap(l.playerName || l.player || '?') + ' ' + (l.ou === 'under' ? 'u' : 'o') + l.line + ' ' + (STAT_LABEL[l.stat] || l.stat || '?') + per;
@@ -3211,7 +3218,8 @@ function gradeLeg(leg, ev, ctx) {
         if (!ctx.fb.name) return { result: null, note: 'could not read the first basket from the plays — grade by hand', review: true };
         return { result: samePerson(ctx.fb.name, rec.name) ? 'win' : 'loss', actual: ctx.fb.name, note: 'first basket: ' + ctx.fb.name + (ctx.fb.text ? ' (' + ctx.fb.text + ')' : '') };
       }
-      if (!rec) return { result: 'void', actual: null, note: 'player not in the box score — voided, check with the book', review: true };
+      if (!rec) return { result: 'void', actual: null, note: (leg.stat === 'shutout' ? 'goalie did not play' : 'player not in the box score') + ' — voided, check with the book', review: true };
+      if (leg.stat === 'shutout') return gradeShutout(leg, ev, rec, ctx.players);
       var sv = statValue(rec, leg.stat, ev.kind);
       if (per !== 'game') {   // NBA quarter / half: counted from the play-by-play
         if (!ctx.qs) return null;   // plays not loaded yet (older saved box score): fetched again on the next check
@@ -3252,6 +3260,21 @@ function gradeLeg(leg, ev, ctx) {
   return { result: res, actual: actual, note: note, review: review };
 }
 
+/* Goalie shutout: the other team scored nothing (a shootout winner isn't a goal) and he was his team's only goalie.
+   The score decides, not his goals-against number: that leaves out empty-net goals. */
+function gradeShutout(leg, ev, rec, players) {
+  function goalie(p) { return Object.keys(p.stats || {}).some(function (k) { return /goalsAgainst$/.test(k); }); }
+  if (!goalie(rec)) return { result: null, note: rec.name + ' is not a goalie in this box score — check the name', review: true };
+  var side = ev.home && ev.home.abbr === rec.team ? 'home' : ev.away && ev.away.abbr === rec.team ? 'away' : null;
+  if (!side) return { result: null, note: 'could not tell which team he played for — grade by hand', review: true };
+  var other = side === 'home' ? 'away' : 'home', against = +ev[other].score;
+  if (!isFinite(against)) return null;
+  if (/\bSO\b|shootout/i.test(ev.detail || '') && against > +ev[side].score) against--;
+  var shared = players.filter(function (p) { return p !== rec && p.team === rec.team && goalie(p) && (p.stats.timeOnIce > 0 || p.stats.shotsAgainst > 0); }).length > 0;
+  var got = against === 0 && !shared ? 1 : 0;
+  return { result: (leg.ou === 'under') !== !!got ? 'win' : 'loss', actual: got, review: against === 0 && shared,
+    note: against === 0 ? (shared ? 'shared the net with another goalie — no shutout for him; check with the book' : null) : against + (against === 1 ? ' goal' : ' goals') + ' against' };
+}
 /* First / last / team-first touchdown scorer: from the game's scoring plays, in order.
    ESPN writes each play scorer-first: "Rome Odunze 12 Yd pass from Caleb Williams (Cairo Santos Kick)". */
 function scoringPlays(summary) {
@@ -5187,6 +5210,7 @@ function actualText(l, short) {
   var st = P.STAT_LABEL[l.stat] || l.stat || '';
   if (l.leader) return 'Final: ' + pm.actual + ' ' + st + (l.gradeNote ? ' · ' + l.gradeNote : '');   // game-leader prop
   if (l.stat === 'firstBasket') return 'First basket: ' + pm.actual;
+  if (l.stat === 'shutout') return pm.actual ? 'Got the shutout' : 'No shutout' + (l.gradeNote ? ' · ' + l.gradeNote : '');
   if ((l.stat === 'dd' || l.stat === 'td3') && typeof pm.actual === 'number') return (pm.actual ? 'Got a ' : 'No ') + st;
   if (pm.margin == null) return typeof pm.actual === 'number' ? 'Final ' + pm.actual : 'Scorer: ' + pm.actual;
   if (/^(anytime|td|goals|firstTd|lastTd|teamFirstTd)$/.test(l.stat)) st = l.stat === 'goals' || (l.stat === 'anytime' && l.eventLeague === 'NHL') ? (pm.actual === 1 ? 'goal' : 'goals') : (pm.actual === 1 ? 'TD' : 'TDs');
