@@ -1003,6 +1003,12 @@ function normalize(raw) {
   // "Zverev to beat Jodar" / "Jones to beat Miocic": read like "Zverev over Jodar" — people's names aren't known teams, so the two
   // names had been glued into one ("zverev jodar") and the match picked on the wrong player
   s = s.replace(/\bto beat\s+(?=[a-z])/g, 'over ');
+  // a book's slip wording: "Most Rushing Yards (Listed Players Only) - Woody Marks (HOU @ PHI)" = "Woody Marks most rushing yards in the game", HOU vs PHI
+  s = s.replace(/\bmost\s+([a-z][a-z0-9 +&]*?)\s*(\(\s*listed players only\s*\))?\s*(?:-|:)\s*([a-z][a-z.' -]*?)\s*\(\s*([a-z0-9][a-z0-9.' ]*?)\s*(?:@|vs?\.?|at)\s+([a-z0-9][a-z0-9.' ]*?)\s*\)/g, function (m, stat, listed, who, a, h) {
+    return who + ' most ' + stat + ' in the game' + (listed ? ', listed players only' : '') + ', ' + a + ' vs ' + h;
+  });
+  s = s.replace(/\s*\(\s*(listed players only)\s*\)/g, ', $1, ');
+  s = s.replace(/(\bmost\s[^()\n]*?)\s*\(\s*([a-z0-9][a-z0-9.' ]*?)\s*(?:@|vs?\.?|at)\s+([a-z0-9][a-z0-9.' ]*?)\s*\)/g, '$1, $2 vs $3');   // "Woody Marks most rushing yards (Texans @ Eagles)"
   // the fight market "KO/TKO/DQ" (also "KO/TKO", "TKO or DQ"…) is one method — the extra words had become the fighter's name
   s = s.replace(/\b(?:ko|tko|knock\s?out|dq|disqualification)(?:\s*(?:\/|,|or|and|&)\s*(?:ko|tko|knock\s?out|dq|disqualification))+\b/g, 'ko');
   s = s.replace(/\bplus\s+(\d{3,5})\b/g, '+$1').replace(/\bminus\s+(\d{3,5})\b/g, '-$1');   // dictated prices: "plus 105" = +105
@@ -1426,6 +1432,8 @@ function parseLeg(seg, ctx) {
     if (ldr && /^(recYds|rushYds|passYds|rec|rushAtt|rushRecYds|passTd|tackles|sacks|pts|reb|ast|threes|goals|sog|shots|saves|hits|k)$/.test(leg.stat)) {
       leg.leader = true; leg.type = 'prop'; b.blank(ldr.index, ldr[0].length); mark(ldr);
       b.take(/(?<![\w])(?:in|of)\s+(?:the\s+)?(?:game|match)(?![\w])/);
+      // "listed players only": someone the book didn't list can't beat him — kept so a loss is flagged for a check
+      if (b.take(/(?<![\w])listed\s+players?(?:\s+only)?(?![\w])/)) leg.listedOnly = true;
     }
     // "Rice u48.5 rec": nobody catches 48 passes — "rec" on a yards-sized line is receiving yards
     if (leg.stat === 'rec' && leg.line != null && leg.line >= 15) leg.stat = 'recYds';
@@ -3243,6 +3251,11 @@ function gradeLeg(leg, ev, ctx) {
           if (v == null) return;
           if (best == null || v > best) { best = v; bestName = p.name; tied = 1; } else if (v === best) tied++;
         });
+        if (sv.v < best && leg.listedOnly) {   // the book's list isn't known here: name everyone ahead of him
+          var ahead = ctx.players.map(function (p) { return { n: p.name, v: statValue(p, leg.stat, ev.kind).v }; })
+            .filter(function (x) { return x.v != null && x.v > sv.v; }).sort(function (x, y) { return y.v - x.v; });
+          return { result: 'loss', actual: sv.v, review: true, note: 'behind ' + ahead.slice(0, 4).map(function (x) { return x.n + ' ' + x.v; }).join(', ') + (ahead.length > 4 ? ' and ' + (ahead.length - 4) + ' more' : '') + ' — listed players only: a loss if any of them was on the book\'s list' };
+        }
         if (sv.v < best) return { result: 'loss', actual: sv.v, note: 'game high ' + best + ' (' + bestName + ')' };
         if (tied > 1) return { result: null, actual: sv.v, note: 'tied for the game high (' + tied + ' players at ' + best + ') — books pay a dead heat; enter the payout', review: true };
         return { result: 'win', actual: sv.v, note: 'led the game' };
