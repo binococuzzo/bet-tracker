@@ -5361,8 +5361,9 @@ function renderPreview() {
       else html += chip('leg.' + i + '.player', 'Player', l.player ? P.titleCase(l.player) : '', { need: 1 });
       html += chip('leg.' + i + '.stat', 'Stat', l.stat ? (P.STAT_LABEL[l.stat] || l.stat) : '', { need: 1 });
     }
-    if (/^(total|team_total|prop|rounds_total|btts|distance)$/.test(l.type)) html += chip('leg.' + i + '.ou', l.type === 'btts' || l.type === 'distance' ? 'Yes/No' : 'O/U', l.ou ? P.titleCase(l.ou) : '', { need: 1 });
-    if (/^(spread|total|team_total|prop|rounds_total)$/.test(l.type)) html += chip('leg.' + i + '.line', 'Line', l.line != null ? (l.type === 'spread' && l.line > 0 ? '+' : '') + l.line : '', { need: 1 });
+    if (l.leader) html += staticChip('To win he needs', 'Most in the game' + (l.listedOnly ? ' (listed players)' : ''));   // no over / under or number on this market
+    else if (/^(total|team_total|prop|rounds_total|btts|distance)$/.test(l.type)) html += chip('leg.' + i + '.ou', l.type === 'btts' || l.type === 'distance' ? 'Yes/No' : 'O/U', l.ou ? P.titleCase(l.ou) : '', { need: 1 });
+    if (!l.leader && /^(spread|total|team_total|prop|rounds_total)$/.test(l.type)) html += chip('leg.' + i + '.line', 'Line', l.line != null ? (l.type === 'spread' && l.line > 0 ? '+' : '') + l.line : '', { need: 1 });
     if (l.type === 'method' || (l.type === 'round' && l.method)) html += chip('leg.' + i + '.method', 'How', { sub: 'Submission', ko: 'KO/TKO', dec: 'Decision' }[l.method] || '', { need: 1 });
     if (l.type === 'round') html += chip('leg.' + i + '.round', 'Round', l.round || '', { need: 1 });
     html += chip('leg.' + i + '.period', 'Period', (PERIOD_OPTS.filter(function (p) { return p[0] === (l.period || 'game'); })[0] || [0, l.period])[1]);
