@@ -1013,6 +1013,8 @@ function normalize(raw) {
   s = s.replace(/\b(?:ko|tko|knock\s?out|dq|disqualification)(?:\s*(?:\/|,|or|and|&)\s*(?:ko|tko|knock\s?out|dq|disqualification))+\b/g, 'ko');
   s = s.replace(/\bplus\s+(\d{3,5})\b/g, '+$1').replace(/\bminus\s+(\d{3,5})\b/g, '-$1');   // dictated prices: "plus 105" = +105
   s = s.replace(/\b(?:weager|wagger|wadger|waiger|wagr|wger)(ed|d)?\b/g, function (m, e) { return e ? 'wagered' : 'wager'; });   // "Weager $25" (a typo) — the leftover word had broken the parlay
+  // "risk, 100" (dictation puts a comma after the money word) — the cut-off "risk" had swallowed the player's name
+  s = s.replace(/\b(risk(?:ing|ed)?|wager(?:ed|ing)?|staked?|to win|tw)\s*,\s*(?=\$?\d[\d,]*(?:\.\d+)?\s*(?:\$|usd|cad|dollars?|bucks|units?|u)?\s*(?:[,.;]|$|yesterday|placed|tail|to win|bet365))/g, '$1 ');
   s = s.replace(/\bodd(?=\s*:?\s*[+-]?\d)/g, 'odds');   // "odd +132" (a slip for "odds") is the price label, not a team called "odd"
   s = s.replace(/\bmark(?:ed)?\s+(?:it|this|that|them)\s+(?:as\s+)?/g, ' ');   // "mark it as a hedge" (but "Mark Andrews" is a name)
   s = s.replace(/\bwill\s+(?=(?:not\s+)?(?:win|score|cover|go|hit|record|have|get|make|lose|beat|play|finish|be|reach|lead|top|stay)\b)/g, ' ');   // "they will cover" (but "Will Smith" is a name)
