@@ -1101,6 +1101,11 @@ function normalize(raw) {
   s = s.replace(/(?<![\w])(?:good|playable|ok|okay)\s+(?:to|up to|down to|till|until|thru|through)(?![\w])/g, ' ');
   s = s.replace(/(?<![\w])draw[\s-]+no[\s-]+bet(?![\w])/g, 'dnb').replace(/(?<![\w])both[\s-]+teams[\s-]+to[\s-]+score(?![\w])/g, 'btts');
   s = s.replace(/\s+/g, ' ');
+  // "Jiri Kulich assist" / "Zucker point" with no number = 1 or more (unread, the whole ticket had become one junk single)
+  s = s.replace(/([a-z][a-z.'-]*|[,;:])(\s*(?:-\s+)?)(assist|point)(?=\s*(?:$|[;!]|\.(?!\d)|,(?!\s*(?:over|under|[ou]\s?\d))|[+-]\d{3}|\(|(?:odds|risk|wager(?:ed)?|stake|tw|to win|tail|at|for|parlayed|yesterday|placed|bet365|\$)(?![\w])|(?:and|&|\+)\s+(?!(?:points?|pts|rebounds?|rebs?|assists?|asts?|goals?|blocks?|steals?)\b)[a-z]))/g, function (m, w, gap, stat) {
+    if (/^(?:an?|one|two|three|no|half|or|and|plus|by|per|in|of|the|most|highest|leading|first|last|primary|secondary|play|pp|high|west|stevens|match|game|team|total|combined|over|under|o|u|more|better|points?|pts|rebounds?|rebs?|assists?|asts?|tackles?|goals?)$/.test(w)) return m;
+    return w + (gap || ' ') + '1 ' + stat;
+  });
   return s;
 }
 
