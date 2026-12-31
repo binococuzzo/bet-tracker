@@ -5670,6 +5670,7 @@ function rangeLabel() {
   if (to) return 'Up to ' + day(to);
   return 'All time';
 }
+var NO_BOOK = '(no book)';   // the "No book set" choice in the books menu
 function filteredBets(opts) {
   var f = state.filters, q = f.q.trim().toLowerCase(), anyPeriod = opts && opts.anyPeriod;
   return state.bets.filter(function (b) {
@@ -5679,7 +5680,7 @@ function filteredBets(opts) {
     if (f.status === 'review' && !b.needsReview) return false;
     if (f.status === 'nogame' && !b.legs.some(function (l) { return !l.eventId && l.type !== 'custom'; })) return false;
     if (f.sport && b.sport !== f.sport) return false;
-    if (f.book && (b.book || '') !== f.book) return false;
+    if (f.book && (b.book || '') !== (f.book === NO_BOOK ? '' : f.book)) return false;
     if (f.source && (b.source || '') !== f.source) return false;
     if (f.market && betTypeOf(b) !== f.market) return false;
     if (f.ticket && !ticketIs(b, f.ticket)) return false;
@@ -6076,6 +6077,9 @@ function tipstersFirst(arr, nameOf) {
   return arr.map(function (x, i) { return [x, i]; }).sort(function (a, b) { return rank(a[0]) - rank(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
 }
 function uniqSorted(arr) { var s = {}; arr.forEach(function (x) { if (x) s[x] = 1; }); return Object.keys(s).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }); }
+// one-press view: NBA two-leg same game parlays at bet365 (user, 2026-12-31)
+function nba2On() { var f = state.filters; return f.sport === 'NBA' && f.book === 'bet365' && f.ticket === 'sgp2'; }
+function markNba2() { var x = $('#fNba2'); if (x) x.classList.toggle('primary', nba2On()); }
 function renderFilters() {
   var f = state.filters, el = $('#filters');
   var sports = uniqSorted(state.bets.map(function (b) { return b.sport; }));
@@ -6090,14 +6094,21 @@ function renderFilters() {
   h += '<select id="fStatus">' + opt('all', 'All bets', f.status) + opt('pending', 'Pending', f.status) + opt('settled', 'Settled', f.status) + opt('review', 'Needs review (' + nReview + ')', f.status) + opt('nogame', 'No game found (' + nNoGame + ')', f.status) + '</select>';
   var types = uniqSorted(state.bets.map(betTypeOf));
   h += '<select id="fSport">' + opt('', 'All leagues', f.sport) + sports.map(function (s) { return opt(s, sportLabel(s), f.sport); }).join('') + '</select>';
-  h += '<select id="fBook">' + opt('', 'All books', f.book) + books.map(function (s) { return opt(s, s, f.book); }).join('') + '</select>';
+  h += '<select id="fBook">' + opt('', 'All books', f.book) + books.map(function (s) { return opt(s, s, f.book); }).join('') + opt(NO_BOOK, 'No book set', f.book) + '</select>';
   h += '<select id="fTicket" title="Singles or parlays">' + opt('', 'All tickets', f.ticket) + opt('single', 'Singles', f.ticket) + opt('multi', 'Parlays (all)', f.ticket) +
-    opt('sgp', '· Same game parlays', f.ticket) + opt('parlay', '· Other parlays', f.ticket) + opt('teaser', '· Teasers', f.ticket) + opt('future', 'Futures', f.ticket) + '</select>';
+    opt('sgp', '· Same game parlays', f.ticket) + opt('sgp2', '· Same game parlays, 2 legs', f.ticket) + opt('parlay', '· Other parlays', f.ticket) + opt('teaser', '· Teasers', f.ticket) + opt('future', 'Futures', f.ticket) + '</select>';
   h += '<select id="fMarket">' + opt('', 'All bet types', f.market) + types.map(function (s) { return opt(s, s, f.market); }).join('') + '</select>';
   h += '<select id="fSource">' + opt('', 'All tipsters', f.source) + srcs.map(function (s) { return opt(s, s, f.source); }).join('') + '</select>';
   h += '<input type="search" id="fQ" placeholder="Search…" value="' + esc(f.q) + '">';
+  h += '<button type="button" class="btn small" id="fNba2" title="Your NBA two-leg same game parlays at bet365, all dates — press again to clear">NBA 2-leg SGPs · bet365</button>';
   var active = document.activeElement && document.activeElement.id === 'fQ';
   el.innerHTML = h;
+  markNba2();
+  $('#fNba2').onclick = function () {
+    var on = nba2On();
+    Object.assign(f, { status: 'all', source: '', market: '', q: '' }, on ? { sport: '', book: '', ticket: '', period: 'yesterday' } : { sport: 'NBA', book: 'bet365', ticket: 'sgp2', period: 'all' });
+    state.tableLimit = 100; renderAll();
+  };
   $$('#perSeg button').forEach(function (b) { b.onclick = function () {
     f.period = b.getAttribute('data-p');
     // first time: start on the last 30 days so the boxes aren't empty
@@ -6212,6 +6223,7 @@ function ticketIs(b, t) {
   if (t === 'single') return b.kind === 'single';
   if (t === 'multi') return b.kind === 'parlay' || b.kind === 'teaser' || b.kind === 'round_robin';
   if (t === 'sgp') return sgp;
+  if (t === 'sgp2') return sgp && b.legs.length === 2;
   if (t === 'parlay') return b.kind === 'parlay' && !sgp;
   if (t === 'teaser') return b.kind === 'teaser';
   if (t === 'future') return b.kind === 'future';
@@ -6386,6 +6398,7 @@ function renderAnalysis(list) {
 }
 function renderTable() {
   var list = filteredBets();
+  markNba2();
   renderAnalysis(list);
   var el = $('#tableWrap');
   // a filter change drops ticked bets it hides, so Apply only ever touches bets you can see
