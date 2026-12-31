@@ -3566,6 +3566,17 @@ function betDay(b) {
 }
 /* cloud sync: the database hands a bet back with its fields in another order, so copies are compared by content, not by text
    (every bet the laptop sent used to look changed when it came back and was swapped in, throwing away the game being found, 2026-12-21) */
+/* The user's rule (2026-12-31): an NBA player prop + a team total on the same game, two legs, is a bet365 bet unless another book was said.
+   Filled in once (bookAuto), so a book the user then clears by hand stays cleared. updatedAt is left alone: a bump at start-up could beat a newer edit from the phone. */
+function houseBook(b) {
+  if (!b || b.book || b.bookAuto || b.kind !== 'parlay' || !b.legs || b.legs.length !== 2) return false;
+  var x = b.legs[0], y = b.legs[1];
+  if (!x.eventId || x.eventId !== y.eventId || x.eventLeague !== 'NBA' || y.eventLeague !== 'NBA') return false;
+  var prop = x.type === 'prop' ? x : y, tt = prop === x ? y : x;
+  if (prop.type !== 'prop' || prop.gameStat || !(prop.player || prop.playerName) || tt.type !== 'team_total') return false;
+  b.book = 'bet365'; b.bookAuto = true;
+  return true;
+}
 function canonJson(v) {
   if (v === null || typeof v !== 'object') { var s = JSON.stringify(v); return s === undefined ? 'null' : s; }
   if (Array.isArray(v)) return '[' + v.map(canonJson).join(',') + ']';
@@ -3902,7 +3913,7 @@ function marketOf(b) {
   return m;
 }
 
-var api = { canonJson: canonJson, syncPick: syncPick,
+var api = { houseBook: houseBook, canonJson: canonJson, syncPick: syncPick,
   STAT_PATH: STAT_PATH, round2: round2, amOdds: amOdds, amToDec: amToDec, decToAm: decToAm, toWin: toWin,
   setFx: setFx, fxOf: fxOf, rate: rate, stakeOf: stakeOf, winOf: winOf, profitOf: profitOf, isSettled: isSettled, profitFor: profitFor,
   normScoreboard: normScoreboard, normTsdb: normTsdb, tsdbDate: tsdbDate, normWr: normWr, wrHalves: wrHalves, wrFinalCheck: wrFinalCheck, sameGame: sameGame, plausibleFor: plausibleFor, scoringPlays: scoringPlays, scorerOf: scorerOf, slimMarket: slimMarket, mapStatus: mapStatus, nameKey: nameKey, phon: phon,
@@ -5034,6 +5045,7 @@ function attachBetRun(bet, opts) {
     var lg = bet.legs.map(function (l) { return l.eventLeague; }).filter(Boolean);
     if (lg.length && bet.sport !== lg[0]) { if (bet.sport) bet.sportRelabelled = bet.sport; bet.sport = lg[0]; }
     if (markSgp(bet)) changed = true;
+    if (G.houseBook(bet)) changed = true;
     bet.attachErrors = errors.length && !changed ? errors.slice(0, 3) : null;
     bet.attachNote = bet.legs.some(function (l) { return !l.eventId && l.type !== 'custom'; }) ? (errors.length ? 'feed error' : 'no game found') : null;
     return true;
@@ -7130,6 +7142,7 @@ function markSgp(b) {
   b.tags.push('sgp'); return true;
 }
 function canonicalise() {
+  var booked = 0;   // bets given the user's usual book
   state.bets.forEach(function (b) {
     if (!b.id) b.id = uid();
     if (b.source) b.source = P.resolveSource(b.source);
@@ -7138,6 +7151,7 @@ function canonicalise() {
     // hockey "shots on goal" used to be saved as soccer's shots on target, which kept those legs off NHL rosters
     (b.legs || []).forEach(function (l) { if (l.stat === 'sot' && (b.sport === 'NHL' || l.eventLeague === 'NHL')) l.stat = 'sog'; });
     markSgp(b);
+    if (G.houseBook(b)) booked++;
     // rugby clubs saved with ESPN's wrong country flag (Canterbury = Canada's): no logo instead
     (b.legs || []).forEach(function (l) {
       if (l.eventLeague !== 'RUGBY') return;
@@ -7145,6 +7159,7 @@ function canonicalise() {
       if (/\/countries\//.test(l.awayLogo || '') && !G.rugbyNation(l.awayName)) l.awayLogo = '';
     });
   });
+  return booked;
 }
 
 /* =================== boot =================== */
@@ -7179,7 +7194,7 @@ function boot() {
   renderCloudChip(); renderSaveChip();
   loadBetsBest().then(function (bets) {
     state.bets = bets; state.loaded = true;
-    canonicalise();
+    if (canonicalise()) saveBets();
     queueFileSave();
     renderAll();
     cloudStart();
