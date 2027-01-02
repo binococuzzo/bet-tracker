@@ -705,6 +705,7 @@ var SOURCES = [
   ['Grant',                    ['grant']],
   ['PTO',                      ['pto', 'p t o']],
   ['TDT',                      ['tdt', 't d t']],
+  ['SharpR',                   ['sharpr', 'sharp r']],
 ];
 
 // Aliases that are ordinary words or common first names: only recognised after a cue
@@ -953,6 +954,7 @@ function rebuild() {
 }
 
 var SOURCES_BUILTIN = SOURCES;
+var SOURCES_ADDED = ['SharpR'];   // tipsters added after the user's list was saved: put on a saved list that lacks them
 function configure(o) {
   o = o || {};
   if (o.books && o.books.length) BOOKS = o.books;
@@ -964,6 +966,10 @@ function configure(o) {
       var al = row[1].slice();
       b[1].forEach(function (a) { if (al.indexOf(a) < 0) al.push(a); });
       return [row[0], al];
+    });
+    SOURCES_ADDED.forEach(function (n) {
+      SOURCES = SOURCES.filter(function (row) { return row[0] === n || row[0].toLowerCase() !== n.toLowerCase(); });   // "Sharpr" → "SharpR"
+      if (!SOURCES.some(function (row) { return row[0] === n; })) SOURCES.push(SOURCES_BUILTIN.filter(function (x) { return x[0] === n; })[0]);
     });
   }
   if (o.typos) TYPOS = o.typos;
@@ -6737,7 +6743,7 @@ function textToTable(s) {
 function openSettings() {
   var s = state.settings;
   var feedRate = s.fxRates && s.fxRates.CAD ? s.fxRates.CAD.toFixed(4) : '—';
-  var unk = Object.keys(s.unknownSources || {});
+  var unk = Object.keys(s.unknownSources || {}).filter(function (u) { return !P.SOURCES().some(function (x) { return x[0].toLowerCase() === u.toLowerCase(); }); });
   var h = '<div class="section-title" style="margin-top:0">Defaults</div><div class="form">' +
     '<label>Default currency<select id="sCur"><option' + (s.currency === 'CAD' ? ' selected' : '') + '>CAD</option><option' + (s.currency === 'USD' ? ' selected' : '') + '>USD</option></select></label>' +
     '<label>Report totals in<select id="sRep"><option' + (s.reportingCurrency === 'CAD' ? ' selected' : '') + '>CAD</option><option' + (s.reportingCurrency === 'USD' ? ' selected' : '') + '>USD</option></select></label>' +
